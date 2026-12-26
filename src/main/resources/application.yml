@@ -1,0 +1,86 @@
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  error:
+    include-message: never
+    include-stacktrace: never
+
+spring:
+  main:
+    banner-mode: "off"
+  application:
+    name: member-golden-record-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/golden}
+    username: ${SPRING_DATASOURCE_USERNAME:golden}
+    password: ${SPRING_DATASOURCE_PASSWORD:golden}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      connection-timeout: 5000
+      data-source-properties:
+        # Postgres error details can quote row values, so keep them out of exceptions and logs.
+        logServerErrorDetail: false
+  jpa:
+    # One transaction per service call, and no lazy loading while the response is written.
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema.
+      ddl-auto: none
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 500
+          time_zone: UTC
+        order_inserts: true
+        order_updates: true
+        # Loads gaps for many members at once instead of one query per member.
+        default_batch_fetch_size: 500
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  mvc:
+    log-resolved-exception: false
+
+golden-record:
+  # tenant=key pairs, comma separated: amber-fields=<key>,other-plan=<key>. No default on purpose.
+  tenant-keys: ${TENANT_KEYS:}
+  ingest:
+    max-records: 5000
+    max-body-bytes: 10485760
+  worklist:
+    # Fixed worklist date (YYYY-MM-DD). Empty means "today" in UTC.
+    as-of: ${WORKLIST_AS_OF:}
+    refresh-ms: 3600000
+  priority:
+    risk-very-high: 40
+    risk-high: 30
+    risk-moderate: 20
+    risk-low: 10
+    per-gap: 10
+    never-contacted: 20
+    stale-contact: 15   # more than 30 days ago
+    recent-contact: 10  # 8 to 30 days ago
+
+management:
+  endpoints:
+    web:
+      base-path: /
+      path-mapping:
+        prometheus: metrics
+      exposure:
+        include: prometheus
+
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:logstash}
+  level:
+    root: INFO
+    # Framework debug and warning lines can echo request bodies.
+    org.springframework.web: ERROR
+    # SQL errors can quote parameter values.
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
+    org.hibernate.orm.jdbc.error: "OFF"
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

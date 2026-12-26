@@ -1,0 +1,29 @@
+# Local use only. The passwords and the API key below are for your own machine.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: golden
+      POSTGRES_USER: golden
+      POSTGRES_PASSWORD: golden
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U golden -d golden"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "5432:5432"
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/golden
+      SPRING_DATASOURCE_USERNAME: golden
+      SPRING_DATASOURCE_PASSWORD: golden
+      TENANT_KEYS: amber-fields=local-demo-key-amber-fields-01,other-plan=local-demo-key-other-plan-002
+      WORKLIST_AS_OF: "2026-12-15"
+    ports:
+      - "8080:8080"
