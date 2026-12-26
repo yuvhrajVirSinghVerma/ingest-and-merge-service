@@ -1,0 +1,9 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="LocalApplication" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="com.memberrecord.LocalApplication" />
+    <module name="member-golden-record-service" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>
