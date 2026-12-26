@@ -59,6 +59,12 @@ golden-record:
     never-contacted: 20
     stale-contact: 15   # more than 30 days ago
     recent-contact: 10  # 8 to 30 days ago
+  # "Today's 20". Reads the worklist and never changes it.
+  today-list:
+    enabled: ${TODAY_LIST_ENABLED:true}
+    size: 20
+    year-end-window-days: 30  # applies when fewer than this many days are left
+    year-end-per-gap: 10      # added to the normal 10 per gap
 
 management:
   endpoints:

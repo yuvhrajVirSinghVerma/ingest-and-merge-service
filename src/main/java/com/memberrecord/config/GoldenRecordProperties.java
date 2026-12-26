@@ -8,11 +8,15 @@ public record GoldenRecordProperties(
         String tenantKeys,
         Ingest ingest,
         Worklist worklist,
-        WeightedWorklistPriorityPolicy.Weights priority) {
+        WeightedWorklistPriorityPolicy.Weights priority,
+        TodayList todayList) {
 
     public record Ingest(int maxRecords, long maxBodyBytes) {
     }
 
     public record Worklist(String asOf, long refreshMs) {
+    }
+
+    public record TodayList(boolean enabled, int size, int yearEndWindowDays, int yearEndPerGap) {
     }
 }

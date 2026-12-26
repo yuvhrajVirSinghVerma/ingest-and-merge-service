@@ -57,6 +57,7 @@ curl -H "$KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: call-000
 | `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | |
 | `TENANT_KEYS` | `amber-fields=<random, 24+ characters>`; separate tenants with commas |
 | `WORKLIST_AS_OF` | `2026-12-15`; leave empty to use today |
+| `TODAY_LIST_ENABLED` | `false` switches off "Today's 20"; on by default |
 
 Use `/healthz` for liveness and `/readyz` for readiness. The app listens on `PORT`, or 8080.
 
@@ -68,6 +69,7 @@ Use `/healthz` for liveness and `/readyz` for readiness. The app listens on `POR
 | `POST /v1/members/lookup` | One golden record, with the evidence behind each gap |
 | `GET /v1/members?care_manager=&page=&size=` | Search |
 | `GET /v1/worklist?care_manager=&measure=&status=&page=&size=` | Ranked calls, with reasons. `status=needs_contact_info` or `needs_review` lists who needs fixing first |
+| `GET /v1/worklist/today` | "Today's 20": the best members to call today. Can be switched off |
 | `POST /v1/outcomes` | Save a call result. Needs an `Idempotency-Key` header |
 | `POST /v1/ingest/dead-letters/replay` | Try rejected records again |
 | `POST /v1/ingest/rebuild` | Recalculate every golden record from stored events |
@@ -111,6 +113,19 @@ Every error looks like `{"error":{"code","message","request_id"}}`.
 
 Ties go to the oldest contact. The weights are in `application.yml`. A call never closes a gap; only a claim or a newer export does.
 
+## Today's 20
+
+`GET /v1/worklist/today` returns up to 20 members for the whole plan. It reads the existing worklist and adds points while reading. It stores nothing, so `/v1/worklist` and its scores do not change.
+
+- **Year-end weighting:** when fewer than 30 days of the measure year are left, each open gap from that year is worth 10 more points. Nothing is added on 1 December (30 days left); it starts on 2 December and stops on 1 January.
+- **Same safety rules:** only callable members appear. If fewer than 20 qualify, the list is shorter.
+- **Already contacted today:** the member leaves the list and the next one moves up.
+- **Switch:** set `TODAY_LIST_ENABLED=false` and restart. The endpoint then returns 404 `FEATURE_DISABLED`; everything else keeps working. The weight, window and size are under `golden-record.today-list`.
+
+**What leadership should know:** all three measures end on 31 December, so in December every open gap gets the extra points. In practice the list favours members with several gaps. With the supplied data on 15 December, 7 of the 20 differ from the normal top 20: five Very High risk members with one gap drop out, and one Low risk member with three gaps comes in. Lower `year-end-per-gap` if that is too strong.
+
+**Limit:** the points are added at read time, so Postgres sorts all callable members. That took about 0.3 s with 112,000 members on a small machine. For millions, store this score in its own indexed column.
+
 ## Data issues found
 
 112 members and 8 claims were supplied. None had to be rejected.
@@ -151,7 +166,7 @@ Result: **82 callable, 20 need contact info, 10 excluded.** Open gaps go from 17
 
 | Change | Place |
 |---|---|
-| New feed or renamed field | Add or edit a `FeedAdapter`, then replay dead letters |
+| New feed or renamed field | Edit the `FeedAdapter`, then replay dead letters. A second source also needs adapter selection by source and a source setting per tenant |
 | Different ranking | Implement `WorklistPriorityPolicy`, or edit the weights; scores refresh at startup |
 | Merge rule | `GoldenRecordMerger` or `CareGapResolver`, then call rebuild |
 | Who may be called | `ContactEligibilityRules`, kept apart so ranking changes cannot affect safety |

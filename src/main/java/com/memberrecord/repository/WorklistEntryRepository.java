@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
@@ -39,6 +40,32 @@ public interface WorklistEntryRepository extends JpaRepository<WorklistEntry, Te
     @Query(nativeQuery = true, value = "SELECT count(*)" + FILTER)
     long countRanked(@Param("tenantId") String tenantId, @Param("status") String status,
                      @Param("careManager") String careManager, @Param("measure") String measure);
+
+    interface TodayPick {
+        String getMemberKey();
+
+        long getClosingGaps();
+    }
+
+    /**
+     * Callable members nobody has contacted yet today, with extra points for each open gap whose
+     * measure year is about to end. Adds the points while reading, so stored scores never change.
+     */
+    @Query(nativeQuery = true, value = """
+            SELECT w.member_key AS "memberKey", closing.gaps AS "closingGaps"
+            FROM worklist_entries w
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS gaps FROM member_gaps g
+                WHERE g.tenant_id = w.tenant_id AND g.member_key = w.member_key
+                  AND g.status = 'OPEN' AND g.evidence_date BETWEEN :yearStart AND :yearEnd) closing
+            WHERE w.tenant_id = :tenantId AND w.status = 'CALLABLE'
+              AND (w.last_contact_at IS NULL OR w.last_contact_at < :startOfToday)
+            ORDER BY w.score + :pointsPerGap * closing.gaps DESC, w.last_contact_at ASC NULLS FIRST, w.member_key
+            LIMIT :size
+            """)
+    List<TodayPick> findTodayPicks(@Param("tenantId") String tenantId, @Param("startOfToday") Instant startOfToday,
+                                   @Param("yearStart") LocalDate yearStart, @Param("yearEnd") LocalDate yearEnd,
+                                   @Param("pointsPerGap") int pointsPerGap, @Param("size") int size);
 
     /** Members scored for another date or by another policy version. */
     @Query(nativeQuery = true, value = """

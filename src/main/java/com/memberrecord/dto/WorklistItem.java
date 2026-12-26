@@ -25,6 +25,12 @@ public record WorklistItem(
         Instant lastContactAt,
         String lastContactOutcome) {
 
+    /** The same person with the score and reasons of another ranking. */
+    public WorklistItem rescored(int newScore, List<String> newReasons) {
+        return new WorklistItem(rank, memberKey, name, phone, preferredLanguage, careManager, riskLevel, openGaps,
+                newScore, newReasons, status, statusReason, lastContactAt, lastContactOutcome);
+    }
+
     public static WorklistItem of(long rank, WorklistEntry entry, GoldenMember member) {
         return new WorklistItem(rank, entry.getMemberKey(), member.getFirstName() + " " + member.getLastName(),
                 entry.getStatus() == WorklistStatus.CALLABLE ? member.getPhone() : null,
