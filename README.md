@@ -1,8 +1,19 @@
 # Member golden record service
 
-Loads Veridian member and claims exports, merges them into one trusted record per member, and serves those records and a ranked call list to care-gap agents. Spring Boot 3, Spring Data JPA and one Postgres database.
+Care managers call members about missed health screenings. The member export they use goes out of date, so they call people who already had the screening or asked not to be called.
 
-**The main idea:** every accepted record is kept unchanged, and a golden record is a pure function of those records. The same records give the same result in any order, any number of times. Retries, late files, replays and rule changes all rely on that one property.
+This service fixes that. It loads the member and claims files, builds **one trusted record per member** (the golden record), and returns a ranked list of who to call and why.
+
+**How it works**
+
+1. Check each record. Bad ones are set aside with a reason.
+2. Save every good record unchanged.
+3. Merge them into one record per member. The newest date in the data wins.
+4. Remove anyone we must not call, then rank the rest.
+
+Loading the same file twice, or files in a different order, gives the same result.
+
+Built with Java 21, Spring Boot 3, Spring Data JPA and PostgreSQL.
 
 ```
 export files -> validate -> raw_events -> merge -> golden_members, member_gaps -> worklist_entries -> API
@@ -11,6 +22,27 @@ export files -> validate -> raw_events -> merge -> golden_members, member_gaps -
 ```
 
 > **Lookup is `POST`, not `GET /members/{member_key}`.** The metadata calls `member_key` a member identifier, and identifiers must not appear in URLs. A key sent in a URL is refused with a message pointing to the right endpoint.
+
+## Quick start for reviewers
+
+The app is live, so there is nothing to install. Use the API key given with the submission. The first request may take up to a minute while the host wakes up.
+
+```bash
+URL=https://ingest-and-merge-service-e971.onrender.com
+KEY=YOUR_KEY
+
+# 1. Who should we call today?
+curl "$URL/v1/worklist/today" -H "X-API-Key: $KEY"
+
+# 2. Why is this member's gap closed?
+curl -X POST "$URL/v1/members/lookup" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+     -d '{"member_key":"SYN-M-757701"}'
+
+# 3. What was loaded, and what was wrong with the data?
+curl "$URL/v1/admin/status" -H "X-API-Key: $KEY"
+```
+
+Prefer a browser? Open the [API docs](https://ingest-and-merge-service-e971.onrender.com/swagger-ui.html), choose **Authorize** and paste the key. Every other request is under [Try every endpoint](#try-every-endpoint).
 
 ## Run it
 
@@ -77,6 +109,84 @@ Use `/healthz` for liveness and `/readyz` for readiness. The app listens on `POR
 | `GET /healthz`, `GET /readyz`, `GET /metrics` | Operations. `/metrics` needs a key |
 
 Every error looks like `{"error":{"code","message","request_id"}}`.
+
+## Try every endpoint (All Curls)
+
+For **API-Key** use this **(openssl rand -hex 24)**, each key generated is treated as a new tenant.
+
+example tenants configured on env (tenant 1 = f61852ed67a39ca730feccba675950c0 , tenant 2 = f361a121413afb955091ffe85f5dbe55)
+tenants are first need to be configured on env then only those tenants key can be used.
+```bash
+URL=https://ingest-and-merge-service-e971.onrender.com
+KEY=YOUR_KEY
+```
+
+**Read**
+
+```bash
+# Today's 20
+curl "$URL/v1/worklist/today" -H "X-API-Key: $KEY"
+
+# Worklist. status: callable, needs_contact_info, needs_review
+curl "$URL/v1/worklist?status=callable&page=0&size=20" -H "X-API-Key: $KEY"
+
+# Worklist for one care manager and measure. measure: COL-E, BCS-E, CBP
+curl "$URL/v1/worklist?care_manager=Brooks%20T.&measure=CBP" -H "X-API-Key: $KEY"
+
+# One member, with the evidence behind each gap
+curl -X POST "$URL/v1/members/lookup" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+     -d '{"member_key":"SYN-M-757701"}'
+
+# Members of one care manager
+curl "$URL/v1/members?care_manager=Brooks%20T.&page=0&size=20" -H "X-API-Key: $KEY"
+```
+
+**Save a call result.** `outcome` is `reached`, `voicemail`, `no_answer`, `wrong_number` or `opted_out`. The first call returns 201; the same request again returns 200 and saves nothing new.
+
+```bash
+curl -X POST "$URL/v1/outcomes" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+     -H 'Idempotency-Key: call-test-0001' \
+     -d '{"member_key":"SYN-M-757701","outcome":"reached","occurred_at":"2026-12-15T14:30:00Z"}'
+```
+
+**Load data**
+In ingest api a  json data like in members file provided during assessment will also work or a binary json file
+```bash
+# All supplied files
+API_KEY="$KEY" scripts/load-sample-data.sh "$URL"
+
+# One file at a time
+curl -X POST "$URL/v1/ingest/members" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+     --data-binary @sample-data/members_page_1.json
+     
+curl -X POST "$URL/v1/ingest/claims" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+     --data-binary @sample-data/recent_claims.json
+
+# Try rejected records again, then recalculate every golden record
+curl -X POST "$URL/v1/ingest/dead-letters/replay" -H "X-API-Key: $KEY"
+
+curl -X POST "$URL/v1/ingest/rebuild" -H "X-API-Key: $KEY"
+```
+
+**Status and health**
+
+```bash
+curl "$URL/v1/admin/status" -H "X-API-Key: $KEY"
+curl -u "admin:$KEY" "$URL/admin"
+curl "$URL/healthz"
+curl "$URL/readyz"
+curl "$URL/metrics" -H "X-API-Key: $KEY"
+```
+
+### Create an API key or add a tenant
+
+For whoever runs the service. Reviewers do not need this.
+
+1. Generate a random key: `openssl rand -hex 24`
+2. Add it to the `TENANT_KEYS` environment variable as `tenant=key`, separated by commas: `TENANT_KEYS=amber-fields=<key-1>,other-plan=<key-2>`
+3. Restart the service. The new tenant is created at startup and sees only its own data.
+
+Send only the part after `=` as `X-API-Key`. To replace a key, change its value and restart.
 
 ## Code layout
 
@@ -172,6 +282,33 @@ Result: **82 callable, 20 need contact info, 10 excluded.** Open gaps go from 17
 | Who may be called | `ContactEligibilityRules`, kept apart so ranking changes cannot affect safety |
 
 ## Scaling to 5M records per tenant
+1) We can make flow asynchronous , client will request our ingest service in return we give with pre-signed url to client .
+2) Then client will make a multipart req to object storage(S3), and will store metadata in ingest service.
+3) Workers(splitter) will pull in chunks from s3 and publish to kafka using partition key(tenant id + member-key) so load can be distributed , one member is merged by only one worker so no conflicts are there and hot spots are avoided.
+4) Now workers(diff from splitters) will pull from queue and merge the record to golder records.
+5) In postgres data will be partitioned/sharded by tenant id, and for scale read replicas will be added.
+6) For Bad/invalid records or after configured retry is exhausted by worker that chunk or records is moved to DLQ.
+7) For Backpressure on publish side per tenant limit is set so other tenants are not blocked for publishing there chunks and consumers can consume in its own pace
+,in kafka we also have byte-rate quota per customer ,if that rate is exhausted then kafka broker will delay in response for the chunks published , so other chunks are published in a delay.
+```mermaid
+flowchart LR
+    A[Upload or Veridian pull] --> B[(Object storage)]
+    B --> C[Splitter<br/>~1,000 records per chunk]
+    C --> D[[Queue<br/>key = tenant + hash of member_key]]
+    D --> E[Workers<br/>idempotent insert + merge]
+    E --> F[(Postgres primary<br/>partitioned by tenant, month)]
+    F --> G[(Read replicas<br/>lookup, worklist)]
+    D -. fails 5 times .-> H[[DLQ + alert + replay]]
+    D -. queue too old .-> I[429 + Retry-After]
+```
+
+| Today | At 5M per tenant |
+|---|---|
+| Upload is processed inside the request | Upload is stored, API returns a run ID, work happens in the background |
+| One lock per tenant | One member always goes to the same worker, so no tenant-wide lock |
+| Every new export row is stored, even if nothing changed | A row whose content hash matches the member's latest is skipped; the rest load with `COPY` |
+| Whole tenant can be rebuilt | Only members touched by a chunk are re-merged |
+| One database for reads and writes | Reads go to replicas, writes stay on the primary |
 
 **Intake.** Uploads go to object storage, and the API returns a run ID at once. A splitter puts chunks of about 1,000 records on a queue such as SQS or Kafka, partitioned by tenant and hashed member key. One member's events then always reach the same worker, and that ordering replaces today's tenant-wide lock.
 
